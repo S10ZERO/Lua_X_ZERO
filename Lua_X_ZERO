@@ -1,0 +1,650 @@
+-- ZERO v1.0 by SWILL WAY
+local Players, RunService, UIS, TweenService, Lighting = game:GetService("Players"), game:GetService("RunService"), game:GetService("UserInputService"), game:GetService("TweenService"), game:GetService("Lighting")
+local player, camera = Players.LocalPlayer, workspace.CurrentCamera
+repeat wait() until player and player.Character and workspace.CurrentCamera
+
+local CoreGui = game:GetService("CoreSync")
+local isMobile = UIS.TouchEnabled
+local tInfo = TweenInfo.new(0.35, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+local tInfoFast = TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+
+-- RGB контроллер
+local rgbHue = 0
+local function getRGB(saturation, value)
+    rgbHue = (rgbHue + 0.005) % 1
+    return Color3.fromHSV(rgbHue, saturation or 0.8, value or 1)
+end
+
+-- Состояния
+local state = {espPlayers=false, espGen=false, noclip=false, speed=false, invis=false, bright=false, fog=false, killAura=false, antiAFK=false}
+local espCache, billboardCache, conns = {}, {}, {}
+
+-- Утилиты
+local function quickTween(obj, props, info)
+    local tweenInfo = info or tInfo
+    local tween = TweenService:Create(obj, tweenInfo, props)
+    tween:Play()
+    return tween
+end
+
+-- Определение роли игрока
+local function getPlayerRole(plr)
+    local char = plr.Character
+    if not char then return "Никто" end
+    
+    if char:FindFirstChild("IsMurderer") then return "Убийца" end
+    
+    if char:FindFirstChild("RoleFolder") then
+        local folder = char:FindFirstChild("RoleFolder")
+        if folder:FindFirstChild("Murderer") then return "Убийца"
+        elseif folder:FindFirstChild("Survivor") then return "Выживший" end
+    end
+    
+    local CS = game:GetService("CollectionService")
+    if CS:HasTag(plr, "Murderer") then return "Убийца"
+    elseif CS:HasTag(plr, "Survivor") then return "Выживший" end
+    
+    for _, v in ipairs(char:GetChildren()) do
+        if v:IsA("StringValue") then
+            local val = v.Value:lower()
+            if val:find("murderer") or val:find("убийца") then return "Убийца"
+            elseif val:find("survivor") or val:find("выживший") then return "Выживший" end
+        end
+    end
+    
+    return "Выживший"
+end
+
+-- Цвет роли
+local function getRoleColor(role)
+    if role == "Убийца" then return Color3.fromRGB(255, 50, 50)
+    elseif role == "Выживший" then return Color3.fromRGB(50, 255, 50)
+    else return Color3.fromRGB(180, 180, 180) end
+end
+
+-- UI Сборка
+local gui = Instance.new("ScreenGui", CoreGui)
+gui.Name, gui.ResetOnSpawn = "ZERO", false
+
+-- Основное окно без RGB бордера снизу
+local main = Instance.new("Frame", gui)
+main.Size = UDim2.new(0, 410, 0, 440)
+main.Position = UDim2.new(0.25, 0, 0.1, 0)
+main.BackgroundColor3 = Color3.fromRGB(20, 5, 30)
+main.Visible = false
+main.Active = true
+main.Draggable = true
+main.BackgroundTransparency = 1
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 18)
+
+-- RGB контур вокруг основного окна
+local mainBorder = Instance.new("Frame", gui)
+mainBorder.Size = UDim2.new(0, 416, 0, 446)
+mainBorder.Position = UDim2.new(0.25, -3, 0.1, -3)
+mainBorder.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+mainBorder.Visible = false
+mainBorder.BackgroundTransparency = 1
+Instance.new("UICorner", mainBorder).CornerRadius = UDim.new(0, 20)
+
+-- Анимация появления
+local function showUI()
+    mainBorder.Visible = true
+    main.Visible = true
+    mainBorder.BackgroundTransparency = 1
+    main.BackgroundTransparency = 1
+    main.Size = UDim2.new(0, 0, 0, 0)
+    mainBorder.Size = UDim2.new(0, 0, 0, 0)
+    
+    quickTween(mainBorder, {BackgroundTransparency = 0.3, Size = UDim2.new(0, 416, 0, 446)}, tInfo)
+    quickTween(main, {BackgroundTransparency = 0, Size = UDim2.new(0, 410, 0, 440)}, tInfo)
+end
+
+local function hideUI()
+    local t1 = quickTween(mainBorder, {BackgroundTransparency = 1, Size = UDim2.new(0, 0, 0, 0)}, tInfoFast)
+    local t2 = quickTween(main, {BackgroundTransparency = 1, Size = UDim2.new(0, 0, 0, 0)}, tInfoFast)
+    t1.Completed:Connect(function() 
+        mainBorder.Visible = false 
+        main.Visible = false 
+    end)
+end
+
+-- Заголовок
+local titleFrame = Instance.new("Frame", main)
+titleFrame.Size = UDim2.new(1, 0, 0, 34)
+titleFrame.BackgroundColor3 = Color3.fromRGB(40, 10, 60)
+titleFrame.BackgroundTransparency = 1
+Instance.new("UICorner", titleFrame).CornerRadius = UDim.new(0, 12)
+quickTween(titleFrame, {BackgroundTransparency = 0}, tInfo)
+
+local title = Instance.new("TextLabel", titleFrame)
+title.Size = UDim2.new(1, -40, 1, 0)
+title.Position = UDim2.new(0, 10, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "⚡ ZERO v1.0"
+title.TextColor3 = Color3.new(1, 1, 1)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 15
+title.TextXAlignment = Enum.TextXAlignment.Left
+
+local close = Instance.new("TextButton", main)
+close.Size = UDim2.new(0, 32, 0, 32)
+close.Position = UDim2.new(1, -37, 0, 1)
+close.BackgroundColor3 = Color3.fromRGB(200, 30, 30)
+close.Text = "✕"
+close.TextColor3 = Color3.new(1, 1, 1)
+close.Font = Enum.Font.GothamBold
+close.TextSize = 16
+Instance.new("UICorner", close).CornerRadius = UDim.new(0, 10)
+close.MouseButton1Click:Connect(hideUI)
+close.MouseEnter:Connect(function() quickTween(close, {BackgroundColor3 = Color3.fromRGB(255, 50, 50)}, tInfoFast) end)
+close.MouseLeave:Connect(function() quickTween(close, {BackgroundColor3 = Color3.fromRGB(200, 30, 30)}, tInfoFast) end)
+
+-- Вкладки
+local tabs = Instance.new("Frame", main)
+tabs.Size = UDim2.new(0, 95, 1, -34)
+tabs.Position = UDim2.new(0, 0, 0, 34)
+tabs.BackgroundColor3 = Color3.fromRGB(25, 8, 40)
+tabs.BackgroundTransparency = 1
+Instance.new("UICorner", tabs).CornerRadius = UDim.new(0, 14)
+quickTween(tabs, {BackgroundTransparency = 0}, tInfo)
+
+-- Контент
+local content = Instance.new("ScrollingFrame", main)
+content.Size = UDim2.new(1, -105, 1, -44)
+content.Position = UDim2.new(0, 100, 0, 39)
+content.BackgroundColor3 = Color3.fromRGB(20, 5, 30)
+content.ScrollBarThickness = 4
+content.CanvasSize = UDim2.new(0, 0, 0, 0)
+content.BackgroundTransparency = 1
+content.ClipsDescendants = true
+Instance.new("UICorner", content).CornerRadius = UDim.new(0, 14)
+quickTween(content, {BackgroundTransparency = 0}, tInfo)
+
+local contentLayout = Instance.new("UIListLayout", content)
+contentLayout.Padding = UDim.new(0, 6)
+
+-- Создание вкладок
+local tabBtns, tabFrames = {}, {}
+local tabContentVisible = {}
+
+for i, name in ipairs({"Бой", "Визуалы", "Игрок", "Телепорт"}) do
+    local btnBorder = Instance.new("Frame", tabs)
+    btnBorder.Size = UDim2.new(1, -10, 0, 38)
+    btnBorder.Position = UDim2.new(0, 5, 0, 8 + (i-1) * 43)
+    btnBorder.BackgroundColor3 = Color3.fromRGB(50, 20, 60)
+    btnBorder.BackgroundTransparency = 1
+    Instance.new("UICorner", btnBorder).CornerRadius = UDim.new(0, 12)
+    quickTween(btnBorder, {BackgroundTransparency = 0}, tInfo)
+    
+    local btn = Instance.new("TextButton", btnBorder)
+    btn.Size = UDim2.new(1, -4, 1, -4)
+    btn.Position = UDim2.new(0, 2, 0, 2)
+    btn.Text = name
+    btn.BackgroundColor3 = Color3.fromRGB(50, 20, 60)
+    btn.TextColor3 = Color3.new(0.85, 0.85, 0.85)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 13
+    btn.BackgroundTransparency = 1
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+    quickTween(btn, {BackgroundTransparency = 0}, tInfo)
+    
+    table.insert(tabBtns, {border = btnBorder, button = btn})
+    table.insert(tabFrames, btn)
+    
+    btn.MouseButton1Click:Connect(function()
+        for _, b in ipairs(tabBtns) do
+            quickTween(b.button, {BackgroundColor3 = Color3.fromRGB(50, 20, 60)}, tInfoFast)
+            quickTween(b.border, {BackgroundColor3 = Color3.fromRGB(50, 20, 60)}, tInfoFast)
+        end
+        for _, v in pairs(tabContentVisible) do
+            if type(v) == "table" then
+                for _, frame in ipairs(v) do
+                    frame.Visible = false
+                end
+            end
+        end
+        
+        quickTween(btnBorder, {BackgroundColor3 = Color3.fromRGB(120, 40, 180)}, tInfoFast)
+        quickTween(btn, {BackgroundColor3 = Color3.fromRGB(90, 30, 130)}, tInfoFast)
+        
+        if tabContentVisible[btn] then
+            for _, frame in ipairs(tabContentVisible[btn]) do
+                frame.Visible = true
+                frame.BackgroundTransparency = 1
+                quickTween(frame, {BackgroundTransparency = 0}, tInfoFast)
+            end
+        end
+    end)
+    
+    btn.MouseEnter:Connect(function()
+        if btn.BackgroundColor3 ~= Color3.fromRGB(90, 30, 130) then
+            quickTween(btn, {BackgroundColor3 = Color3.fromRGB(70, 30, 80)}, tInfoFast)
+        end
+    end)
+    btn.MouseLeave:Connect(function()
+        if btn.BackgroundColor3 ~= Color3.fromRGB(90, 30, 130) then
+            quickTween(btn, {BackgroundColor3 = Color3.fromRGB(50, 20, 60)}, tInfoFast)
+        end
+    end)
+end
+
+-- Фабрика кнопок
+local function makeBtn(nameText, callback)
+    local frame = Instance.new("Frame", content)
+    frame.Size = UDim2.new(1, -10, 0, 40)
+    frame.BackgroundColor3 = Color3.fromRGB(60, 25, 75)
+    frame.BackgroundTransparency = 1
+    Instance.new("UICorner", frame).CornerRadius = UDim.new(0, 12)
+    quickTween(frame, {BackgroundTransparency = 0}, tInfo)
+    table.insert(tabContentVisible, frame)
+    
+    local btn = Instance.new("TextButton", frame)
+    btn.Size = UDim2.new(1, -4, 1, -4)
+    btn.Position = UDim2.new(0, 2, 0, 2)
+    btn.Text = nameText
+    btn.BackgroundColor3 = Color3.fromRGB(60, 25, 75)
+    btn.TextColor3 = Color3.new(1, 1, 1)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 13
+    btn.AutoButtonColor = false
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+    
+    btn.MouseButton1Click:Connect(function()
+        callback()
+        quickTween(btn, {BackgroundColor3 = Color3.fromRGB(130, 50, 180)}, tInfoFast)
+        wait(0.15)
+        quickTween(btn, {BackgroundColor3 = Color3.fromRGB(100, 40, 140)}, tInfoFast)
+    end)
+    btn.MouseEnter:Connect(function() quickTween(btn, {BackgroundColor3 = Color3.fromRGB(100, 40, 140)}, tInfoFast) end)
+    btn.MouseLeave:Connect(function() quickTween(btn, {BackgroundColor3 = Color3.fromRGB(60, 25, 75)}, tInfoFast) end)
+    
+    frame.Visible = (#tabContentVisible == 1)
+    return frame
+end
+
+-- Функция создания ESP над игроком (без прямоугольников, со свечением роли)
+local function createESP(plr)
+    if billboardCache[plr] then return end
+    
+    local char = plr.Character
+    if not char or not char:FindFirstChild("Head") then return end
+    
+    -- Получаем роль и цвет
+    local role = getPlayerRole(plr)
+    local roleColor = getRoleColor(role)
+    
+    -- Свечение тела (Highlight)
+    local highlight = Instance.new("Highlight", char)
+    highlight.Name = "ZERO_Glow"
+    highlight.FillTransparency = 1 -- Полностью прозрачная заливка
+    highlight.OutlineTransparency = 0.3
+    highlight.OutlineColor = roleColor
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    
+    -- Billboard для информации (без фона)
+    local bill = Instance.new("BillboardGui")
+    bill.Name = "ZERO_ESP"
+    bill.Size = UDim2.new(0, 200, 0, 30)
+    bill.AlwaysOnTop = true
+    bill.MaxDistance = 1000
+    bill.StudsOffset = Vector3.new(0, 3, 0)
+    bill.Parent = char.Head
+    
+    -- Никнейм
+    local nameLabel = Instance.new("TextLabel", bill)
+    nameLabel.Size = UDim2.new(1, 0, 0, 14)
+    nameLabel.Position = UDim2.new(0, 0, 0, 0)
+    nameLabel.BackgroundTransparency = 1
+    nameLabel.Text = plr.Name
+    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+    nameLabel.Font = Enum.Font.GothamBold
+    nameLabel.TextSize = 11
+    nameLabel.TextStrokeTransparency = 0.5
+    nameLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    
+    -- Роль
+    local roleLabel = Instance.new("TextLabel", bill)
+    roleLabel.Size = UDim2.new(1, 0, 0, 14)
+    roleLabel.Position = UDim2.new(0, 0, 0, 14)
+    roleLabel.BackgroundTransparency = 1
+    roleLabel.Text = role
+    roleLabel.TextColor3 = roleColor
+    roleLabel.Font = Enum.Font.Gotham
+    roleLabel.TextSize = 10
+    roleLabel.TextStrokeTransparency = 0.5
+    roleLabel.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+    
+    billboardCache[plr] = {
+        billboard = bill, 
+        nameLabel = nameLabel, 
+        roleLabel = roleLabel, 
+        highlight = highlight
+    }
+end
+
+-- Обновление ESP (дистанция, роль, цвет)
+local function updateESP(plr)
+    local data = billboardCache[plr]
+    if not data or not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then return end
+    
+    local char = plr.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+    
+    -- Расчет дистанции
+    local dist = (player.Character.HumanoidRootPart.Position - char.HumanoidRootPart.Position).Magnitude
+    local role = getPlayerRole(plr)
+    local roleColor = getRoleColor(role)
+    
+    -- Обновление текста с дистанцией
+    if data.nameLabel then
+        data.nameLabel.Text = string.format("%s [%.0fm]", plr.Name, dist)
+    end
+    
+    -- Обновление роли
+    if data.roleLabel and data.roleLabel.Text ~= role then
+        data.roleLabel.Text = role
+        data.roleLabel.TextColor3 = roleColor
+    end
+    
+    -- Обновление цвета свечения
+    if data.highlight then
+        data.highlight.OutlineColor = roleColor
+    end
+end
+
+-- Удаление ESP
+local function removeESP(plr)
+    local data = billboardCache[plr]
+    if data then
+        if data.billboard then
+            data.billboard:Destroy()
+        end
+        if data.highlight then
+            data.highlight:Destroy()
+        end
+        billboardCache[plr] = nil
+    end
+end
+
+-- ESP с никами, дистанцией и свечением по роли
+local function toggleESP()
+    state.espPlayers = not state.espPlayers
+    if state.espPlayers then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= player and plr.Character then
+                createESP(plr)
+                updateESP(plr)
+            end
+        end
+        
+        conns.playerAdded = Players.PlayerAdded:Connect(function(plr)
+            plr.CharacterAdded:Connect(function()
+                wait(0.5)
+                createESP(plr)
+                updateESP(plr)
+            end)
+        end)
+        
+        conns.espUpdate = RunService.RenderStepped:Connect(function()
+            for _, plr in ipairs(Players:GetPlayers()) do
+                if plr ~= player and plr.Character and plr.Character:FindFirstChild("Head") then
+                    if not billboardCache[plr] then
+                        createESP(plr)
+                    end
+                    updateESP(plr)
+                else
+                    removeESP(plr)
+                end
+            end
+        end)
+    else
+        for k, conn in pairs(conns) do
+            if k ~= "espGen" and conn then
+                pcall(function() conn:Disconnect() end)
+                conns[k] = nil
+            end
+        end
+        
+        for plr, _ in pairs(billboardCache) do
+            removeESP(plr)
+        end
+    end
+end
+
+-- Generator ESP с RGB
+local function toggleESPGen()
+    state.espGen = not state.espGen
+    if state.espGen then
+        conns.espGen = RunService.RenderStepped:Connect(function()
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("BasePart") and obj.Name:lower():find("generator") and not espCache[obj] then
+                    local hl = Instance.new("Highlight", obj)
+                    hl.Adornee = obj
+                    hl.FillColor = getRGB(0.8, 1)
+                    hl.FillTransparency = 1
+                    hl.OutlineTransparency = 1
+                    hl.OutlineColor = getRGB(1, 1)
+                    espCache[obj] = hl
+                    
+                    quickTween(hl, {FillTransparency = 0.3, OutlineTransparency = 0.2}, tInfo)
+                end
+            end
+        end)
+    else
+        if conns.espGen then conns.espGen:Disconnect() conns.espGen = nil end
+        
+        for obj, hl in pairs(espCache) do
+            if hl and hl:IsA("Highlight") then
+                local tween = quickTween(hl, {FillTransparency = 1, OutlineTransparency = 1}, tInfoFast)
+                tween.Completed:Connect(function() hl:Destroy() end)
+            end
+        end
+        espCache = {}
+    end
+end
+
+local function toggleNoclip()
+    state.noclip = not state.noclip
+    if state.noclip then
+        conns.noclip = RunService.Stepped:Connect(function()
+            if player.Character then
+                for _, v in ipairs(player.Character:GetDescendants()) do
+                    if v:IsA("BasePart") then v.CanCollide = false end
+                end
+            end
+        end)
+    else
+        if conns.noclip then conns.noclip:Disconnect() conns.noclip = nil end
+        if player.Character then
+            for _, v in ipairs(player.Character:GetDescendants()) do
+                if v:IsA("BasePart") then v.CanCollide = true end
+            end
+        end
+    end
+end
+
+local function toggleSpeed()
+    state.speed = not state.speed
+    if state.speed then
+        conns.speed = RunService.Heartbeat:Connect(function()
+            if player.Character and player.Character:FindFirstChild("Humanoid") then
+                local hum = player.Character.Humanoid
+                hum.WalkSpeed = math.clamp(hum.WalkSpeed + 2, 16, 40)
+            end
+        end)
+    else
+        if conns.speed then conns.speed:Disconnect() conns.speed = nil end
+        if player.Character and player.Character:FindFirstChild("Humanoid") then
+            player.Character.Humanoid.WalkSpeed = 16
+        end
+    end
+end
+
+local function toggleInvis()
+    state.invis = not state.invis
+    if state.invis then
+        conns.invis = RunService.Heartbeat:Connect(function()
+            if player.Character then
+                for _, part in ipairs(player.Character:GetDescendants()) do
+                    if part:IsA("BasePart") then
+                        quickTween(part, {Transparency = 1}, tInfoFast)
+                    end
+                    if part:IsA("Decal") or part:IsA("Texture") then
+                        quickTween(part, {Transparency = 1}, tInfoFast)
+                    end
+                end
+            end
+        end)
+    else
+        if conns.invis then conns.invis:Disconnect() conns.invis = nil end
+        if player.Character then
+            for _, part in ipairs(player.Character:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    quickTween(part, {Transparency = 0}, tInfoFast)
+                end
+                if part:IsA("Decal") or part:IsA("Texture") then
+                    quickTween(part, {Transparency = 0}, tInfoFast)
+                end
+            end
+        end
+    end
+end
+
+local function toggleBright()
+    state.bright = not state.bright
+    if state.bright then
+        quickTween(Lighting, {Brightness = 3, ClockTime = 14, FogEnd = 99999}, tInfo)
+    else
+        quickTween(Lighting, {Brightness = 1, FogEnd = 1000}, tInfo)
+    end
+end
+
+local function toggleFog()
+    state.fog = not state.fog
+    quickTween(Lighting, {FogEnd = state.fog and 99999 or 1000}, tInfo)
+end
+
+local function teleportGen()
+    if not player.Character or not player.Character:FindFirstChild("HumanoidRootPart") then return end
+    local root = player.Character.HumanoidRootPart
+    local nearest, maxDist = nil, math.huge
+    for _, v in ipairs(workspace:GetDescendants()) do
+        if v:IsA("BasePart") and v.Name:lower():find("generator") then
+            local dist = (root.Position - v.Position).Magnitude
+            if dist < maxDist then nearest = v; maxDist = dist end
+        end
+    end
+    if nearest then
+        local targetCFrame = nearest.CFrame * CFrame.new(0, 5, 0)
+        local tween = TweenService:Create(root, TweenInfo.new(0.5, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), {CFrame = targetCFrame})
+        tween:Play()
+    end
+end
+
+local function toggleKillAura()
+    state.killAura = not state.killAura
+    if state.killAura then
+        conns.killAura = RunService.Heartbeat:Connect(function()
+            if player.Character then
+                local root = player.Character:FindFirstChild("HumanoidRootPart")
+                if root then
+                    for _, v in ipairs(workspace:GetDescendants()) do
+                        if v:IsA("Model") and v:FindFirstChild("Humanoid") and v ~= player.Character then
+                            local targetRoot = v:FindFirstChild("HumanoidRootPart")
+                            if targetRoot and (root.Position - targetRoot.Position).Magnitude <= 15 then
+                                local hum = v:FindFirstChild("Humanoid")
+                                if hum and hum.Health > 0 then
+                                    quickTween(hum, {Health = 0}, tInfoFast)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end)
+    else
+        if conns.killAura then conns.killAura:Disconnect() conns.killAura = nil end
+    end
+end
+
+-- Создаем все кнопки
+local btnFrames = {}
+
+btnFrames[1] = makeBtn("⚔ Kill Aura (15m)", toggleKillAura)
+btnFrames[2] = makeBtn("👁 ESP Игроки", toggleESP)
+btnFrames[3] = makeBtn("🔍 ESP Генераторы", toggleESPGen)
+btnFrames[4] = makeBtn("☀ Fullbright", toggleBright)
+btnFrames[5] = makeBtn("🌫 No Fog", toggleFog)
+btnFrames[6] = makeBtn("🚀 Noclip", toggleNoclip)
+btnFrames[7] = makeBtn("⚡ Speed Boost", toggleSpeed)
+btnFrames[8] = makeBtn("👻 Invisibility", toggleInvis)
+btnFrames[9] = makeBtn("📍 TP to Generator", teleportGen)
+
+-- Привязка кнопок к вкладкам
+local tabContent = {}
+for i = 1, 4 do tabContent[i] = {} end
+
+tabContent[1] = {btnFrames[1]}
+tabContent[2] = {btnFrames[2], btnFrames[3], btnFrames[4], btnFrames[5]}
+tabContent[3] = {btnFrames[6], btnFrames[7], btnFrames[8]}
+tabContent[4] = {btnFrames[9]}
+
+for i, tabBtn in ipairs(tabBtns) do
+    tabContentVisible[tabBtn.button] = {}
+    for _, frame in ipairs(tabContent[i]) do
+        table.insert(tabContentVisible[tabBtn.button], frame)
+    end
+end
+
+-- Показываем первую вкладку
+for _, frame in ipairs(tabContent[1]) do frame.Visible = true end
+quickTween(tabBtns[1].button, {BackgroundColor3 = Color3.fromRGB(90, 30, 130)}, tInfo)
+quickTween(tabBtns[1].border, {BackgroundColor3 = Color3.fromRGB(120, 40, 180)}, tInfo)
+
+-- RGB анимация только для контура окна
+coroutine.wrap(function()
+    while true do
+        RunService.RenderStepped:Wait()
+        if mainBorder.Visible and mainBorder.BackgroundTransparency < 0.7 then
+            mainBorder.BackgroundColor3 = getRGB(0.8, 1)
+        end
+    end
+end)()
+
+-- Mobile Button
+if isMobile then
+    local mBtn = Instance.new("TextButton", gui)
+    mBtn.Size = UDim2.new(0, 130, 0, 45)
+    mBtn.Position = UDim2.new(0.65, 0, 0.45, 0)
+    mBtn.Text = "⚡ ZERO"
+    mBtn.BackgroundColor3 = Color3.fromRGB(80, 15, 150)
+    mBtn.TextColor3 = Color3.new(1, 1, 1)
+    mBtn.Font = Enum.Font.GothamBold
+    mBtn.TextSize = 16
+    mBtn.BackgroundTransparency = 1
+    Instance.new("UICorner", mBtn).CornerRadius = UDim.new(0, 14)
+    quickTween(mBtn, {BackgroundTransparency = 0}, tInfo)
+    mBtn.MouseButton1Click:Connect(function()
+        if main.Visible then
+            hideUI()
+        else
+            showUI()
+        end
+    end)
+    mBtn.MouseEnter:Connect(function() quickTween(mBtn, {BackgroundColor3 = Color3.fromRGB(120, 30, 200)}, tInfoFast) end)
+    mBtn.MouseLeave:Connect(function() quickTween(mBtn, {BackgroundColor3 = Color3.fromRGB(80, 15, 150)}, tInfoFast) end)
+end
+
+-- Горячие клавиши
+UIS.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Enum.KeyCode.RightShift then
+        if main.Visible then
+            hideUI()
+        else
+            showUI()
+        end
+    end
+end)
+
+print("[ZERO] - Инжектирован. Нажми Правый Shift.")
